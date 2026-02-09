@@ -63,9 +63,9 @@
   <p class="subtitle">Подготовка данных Telegram-канала для загрузки в LLM (Google AI Studio)</p>
 
   <div class="dropzone" id="dropzone">
-    <p>Перетащите файлы messages.html сюда</p>
-    <p class="hint">или нажмите для выбора — можно несколько файлов, они объединятся в правильном порядке</p>
-    <input type="file" id="fileInput" multiple accept=".html,.htm" style="display:none">
+    <p>Перетащите файлы сюда (HTML или JSON)</p>
+    <p class="hint">messages.html, messages2.html или result.json — можно несколько файлов, они объединятся</p>
+    <input type="file" id="fileInput" multiple accept=".html,.htm,.json" style="display:none">
   </div>
 
   <div class="file-list" id="fileList"></div>
@@ -332,8 +332,220 @@ function runClean() {
   btnCopy.disabled = false;
 }
 
+// --- Format detection & dispatch ---
+function parseFile(content, opts) {
+  const trimmed = content.trimStart();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const json = JSON.parse(content);
+      return parseJsonFile(json, opts);
+    } catch (e) {
+      // Not valid JSON, try HTML
+    }
+  }
+  return parseHtmlFile(content, opts);
+}
+
+// --- Parse JSON export ---
+function parseJsonFile(json, opts) {
+  // Detect format: channel export {name, messages} vs personal data export {about, chats}
+  let channel = '';
+  let rawMessages = [];
+
+  if (json.messages && Array.isArray(json.messages)) {
+    // Channel/group export: {name, type, id, messages: [...]}
+    channel = json.name || '';
+    rawMessages = json.messages;
+  } else if (json.chats) {
+    // Personal data export with chats
+    const allChats = [
+      ...(json.chats?.list || []),
+    ];
+    for (const chat of allChats) {
+      if (chat.messages && chat.messages.length) {
+        if (!channel) channel = chat.name || '';
+        rawMessages.push(...chat.messages);
+      }
+    }
+  } else {
+    return { posts: [], channel: '' };
+  }
+
+  const posts = [];
+  let lastAuthor = '';
+  let lastDateStr = '';
+
+  for (const msg of rawMessages) {
+    // Skip service messages
+    if (msg.type === 'service') continue;
+    if (msg.type !== 'message') continue;
+
+    // Extract date for grouping
+    const dt = msg.date || '';
+    const dateObj = dt ? new Date(dt) : null;
+    const dateStr = dateObj ? formatDateHeader(dateObj) : '';
+
+    // Insert date separator when date changes
+    if (dateStr && dateStr !== lastDateStr) {
+      posts.push({ type: 'date', date: dateStr });
+      lastDateStr = dateStr;
+    }
+
+    const post = { type: 'post' };
+
+    // ID
+    post.id = 'message' + msg.id;
+
+    // Time
+    if (dateObj) {
+      post.time = pad(dateObj.getHours()) + ':' + pad(dateObj.getMinutes());
+      post.date = dateStr;
+    }
+
+    // Author
+    const author = msg.from || '';
+    if (author) {
+      post.author = author;
+      lastAuthor = author;
+    } else {
+      post.author = lastAuthor;
+    }
+
+    // Detect "joined" — same author, within 5 minutes of previous
+    post.isJoined = false; // JSON doesn't have this concept natively; groupThreads handles it
+
+    // Reply
+    if (msg.reply_to_message_id) {
+      post.replyTo = String(msg.reply_to_message_id);
+    }
+
+    // Forwarded
+    if (msg.forwarded_from) {
+      post.forwarded = { author: msg.forwarded_from, date: '' };
+    }
+
+    // Media
+    if (msg.photo) {
+      post.media = 'Фото';
+    } else if (msg.file) {
+      if (msg.media_type === 'video_file') {
+        post.media = 'Видео';
+      } else if (msg.media_type === 'voice_message') {
+        post.media = 'Голосовое';
+      } else if (msg.media_type === 'video_message') {
+        post.media = 'Видеосообщение';
+      } else if (msg.media_type === 'audio_file') {
+        post.media = 'Аудио';
+      } else if (msg.media_type === 'sticker') {
+        post.media = 'Стикер';
+      } else if (msg.media_type === 'animation') {
+        post.media = 'GIF';
+      } else if (msg.file_name) {
+        post.media = 'Документ: ' + msg.file_name;
+      } else {
+        post.media = 'Файл';
+      }
+    }
+
+    // Poll
+    if (msg.poll) {
+      const p = msg.poll;
+      post.poll = {
+        question: p.question || '',
+        answers: (p.answers || []).map(a => {
+          const voters = a.voters !== undefined ? ' (' + a.voters + ')' : '';
+          return (a.text || '') + voters;
+        }),
+        total: p.total_voters ? p.total_voters + ' голосов' : '',
+      };
+    }
+
+    // Text — can be string or array of entities
+    const textResult = extractJsonText(msg.text, opts);
+    if (textResult) post.text = textResult;
+
+    // If forwarded and the text belongs to forwarded content
+    if (post.forwarded && post.text) {
+      post.forwardedText = post.text;
+      post.text = '';
+    }
+
+    // Reactions
+    if (msg.reactions && Array.isArray(msg.reactions)) {
+      const rx = [];
+      for (const r of msg.reactions) {
+        const emoji = r.emoji || '';
+        const count = r.count || 0;
+        if (emoji && count) rx.push({ emoji, count });
+      }
+      if (rx.length) {
+        post.reactions = rx;
+        post.totalReactions = rx.reduce((s, r) => s + r.count, 0);
+      }
+    }
+
+    posts.push(post);
+  }
+
+  return { posts, channel };
+}
+
+// --- Extract text from JSON text field (string or entity array) ---
+function extractJsonText(text, opts) {
+  if (!text) return '';
+  if (typeof text === 'string') return text.trim();
+  if (!Array.isArray(text)) return '';
+
+  let result = '';
+  for (const part of text) {
+    if (typeof part === 'string') {
+      result += part;
+      continue;
+    }
+    if (!part || !part.type) continue;
+
+    const t = part.type;
+    const val = part.text || '';
+
+    if (t === 'hashtag') {
+      if (!opts.removeHashtags) result += val;
+    } else if (t === 'link' || t === 'email') {
+      if (opts.keepLinks) result += val;
+    } else if (t === 'text_link') {
+      if (opts.keepLinks && part.href) {
+        result += val + ' (' + part.href + ')';
+      } else {
+        result += val;
+      }
+    } else if (t === 'mention' || t === 'mention_name') {
+      result += val;
+    } else if (t === 'blockquote') {
+      const inner = val.trim();
+      if (inner) {
+        const quoted = inner.split('\n').map(l => '> ' + l).join('\n');
+        result += '\n' + quoted + '\n';
+      }
+    } else if (t === 'code' || t === 'pre') {
+      result += '`' + val + '`';
+    } else if (t === 'custom_emoji') {
+      result += val;
+    } else {
+      // bold, italic, underline, strikethrough, spoiler, plain, etc.
+      result += val;
+    }
+  }
+  return result.trim();
+}
+
+function formatDateHeader(d) {
+  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  return d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
+}
+
+function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
 // --- Parse HTML into structured posts ---
-function parseFile(html, opts) {
+function parseHtmlFile(html, opts) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const channel = doc.querySelector('.page_header .text.bold')?.textContent.trim() || '';
   const messages = doc.querySelectorAll('.message');
