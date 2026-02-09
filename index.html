@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Telegram Export Cleaner for LLM</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 20px; min-height: 100vh; }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 24px; color: #fff; margin-bottom: 2px; }
+  .subtitle { color: #7f8c9b; font-size: 13px; margin-bottom: 24px; }
+
+  .dropzone { border: 2px dashed #3a3a5c; border-radius: 14px; padding: 44px 20px; text-align: center; cursor: pointer; transition: all .2s; background: #16213e; margin-bottom: 16px; }
+  .dropzone:hover, .dropzone.dragover { border-color: #0f9; background: #1a2744; }
+  .dropzone p { font-size: 15px; color: #8892a4; }
+  .dropzone .hint { font-size: 12px; color: #555; margin-top: 6px; }
+
+  .file-list { margin-bottom: 16px; }
+  .file-item { display: flex; align-items: center; justify-content: space-between; background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; padding: 8px 14px; margin-bottom: 6px; font-size: 13px; }
+  .file-item .name { font-weight: 500; color: #c8d6e5; }
+  .file-item .size { color: #666; margin-left: 8px; }
+  .file-item .remove { cursor: pointer; color: #e74c3c; font-size: 18px; padding: 0 4px; }
+
+  .options { background: #16213e; border: 1px solid #2a2a4a; border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .options h3 { font-size: 13px; margin-bottom: 12px; color: #7f8c9b; text-transform: uppercase; letter-spacing: .5px; }
+  .opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .opt-grid label { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; color: #b0b8c4; line-height: 1.4; }
+  .opt-grid input[type=checkbox] { width: 16px; height: 16px; accent-color: #0f9; margin-top: 1px; flex-shrink: 0; }
+  .opt-desc { font-size: 11px; color: #556; display: block; }
+
+  .actions { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+  .btn { padding: 11px 22px; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all .15s; }
+  .btn-primary { background: #0f9; color: #1a1a2e; }
+  .btn-primary:hover { background: #0da; }
+  .btn-primary:disabled { background: #2a2a4a; color: #555; cursor: default; }
+  .btn-secondary { background: #2a2a4a; color: #8892a4; }
+  .btn-secondary:hover { background: #3a3a5c; color: #b0b8c4; }
+  .btn-secondary:disabled { background: #1e1e3a; color: #444; cursor: default; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: #16213e; border: 1px solid #2a2a4a; border-radius: 10px; padding: 12px 16px; }
+  .stat .label { font-size: 10px; color: #556; text-transform: uppercase; letter-spacing: .6px; }
+  .stat .value { font-size: 22px; font-weight: 700; margin-top: 3px; color: #fff; }
+  .stat .value.green { color: #0f9; }
+
+  .preview-wrap { background: #16213e; border: 1px solid #2a2a4a; border-radius: 12px; overflow: hidden; }
+  .preview-header { padding: 12px 18px; border-bottom: 1px solid #2a2a4a; display: flex; justify-content: space-between; align-items: center; }
+  .preview-header h3 { font-size: 13px; color: #7f8c9b; text-transform: uppercase; letter-spacing: .5px; }
+  #preview { padding: 18px; font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; font-size: 11.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; max-height: 550px; overflow-y: auto; color: #b0b8c4; }
+  #preview:empty::before { content: 'Загрузите файлы и нажмите «Очистить»'; color: #3a3a5c; }
+  #preview::-webkit-scrollbar { width: 6px; }
+  #preview::-webkit-scrollbar-track { background: #16213e; }
+  #preview::-webkit-scrollbar-thumb { background: #3a3a5c; border-radius: 3px; }
+
+  .progress-bar { height: 3px; background: #2a2a4a; border-radius: 2px; margin-bottom: 16px; overflow: hidden; display: none; }
+  .progress-bar .fill { height: 100%; background: #0f9; width: 0; transition: width .3s; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Telegram Export Cleaner</h1>
+  <p class="subtitle">Подготовка данных Telegram-канала для загрузки в LLM (Google AI Studio)</p>
+
+  <div class="dropzone" id="dropzone">
+    <p>Перетащите файлы messages.html сюда</p>
+    <p class="hint">или нажмите для выбора — можно несколько файлов, они объединятся в правильном порядке</p>
+    <input type="file" id="fileInput" multiple accept=".html,.htm" style="display:none">
+  </div>
+
+  <div class="file-list" id="fileList"></div>
+
+  <div class="options">
+    <h3>Настройки очистки</h3>
+    <div class="opt-grid">
+      <label>
+        <input type="checkbox" id="optSignature" checked>
+        <span>Удалять подпись канала<span class="opt-desc">Убирает повторяющуюся ссылку @channel в конце каждого поста</span></span>
+      </label>
+      <label>
+        <input type="checkbox" id="optReactions">
+        <span>Сохранять реакции<span class="opt-desc">Добавляет данные вовлечённости к каждому посту</span></span>
+      </label>
+      <label>
+        <input type="checkbox" id="optRemoveMedia" checked>
+        <span>Убирать медиа-заглушки<span class="opt-desc">Убирает [Фото], [Видео] если файл не был выгружен</span></span>
+      </label>
+      <label>
+        <input type="checkbox" id="optKeepLinks" checked>
+        <span>Сохранять ссылки (URL)<span class="opt-desc">Полезно для анализа источников. Отключите для экономии токенов</span></span>
+      </label>
+      <label>
+        <input type="checkbox" id="optRemoveHashtags">
+        <span>Убирать хештеги<span class="opt-desc">Хештеги полезны для категоризации контента</span></span>
+      </label>
+      <label>
+        <input type="checkbox" id="optGroupThreads" checked>
+        <span>Группировать треды<span class="opt-desc">Объединяет последовательные сообщения и ответы в одну запись</span></span>
+      </label>
+    </div>
+    <div class="token-limit" style="margin-top: 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+      <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #b0b8c4; cursor: pointer;">
+        <input type="checkbox" id="optTokenLimit" checked style="width:16px;height:16px;accent-color:#0f9;">
+        <span>Лимит токенов</span>
+      </label>
+      <input type="range" id="tokenSlider" min="100000" max="1000000" step="50000" value="800000" style="flex:1; min-width: 150px; accent-color: #0f9;">
+      <span id="tokenSliderValue" style="font-size: 14px; font-weight: 600; color: #0f9; min-width: 60px;">800K</span>
+      <span style="font-size: 11px; color: #556;">Google AI Studio = 1M макс. Оставьте запас для промпта.</span>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-primary" id="btnClean" disabled>Очистить</button>
+    <button class="btn btn-secondary" id="btnDownload" disabled>Скачать .txt</button>
+    <button class="btn btn-secondary" id="btnCopy" disabled>Копировать</button>
+  </div>
+
+  <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>
+
+  <div class="stats" id="statsBlock" style="display:none">
+    <div class="stat"><div class="label">Постов</div><div class="value" id="statMessages">0</div></div>
+    <div class="stat"><div class="label">Символов</div><div class="value" id="statChars">0</div></div>
+    <div class="stat"><div class="label">~Токенов</div><div class="value" id="statTokens">0</div></div>
+    <div class="stat"><div class="label">Сжатие</div><div class="value green" id="statCompression">0%</div></div>
+    <div class="stat"><div class="label">Период</div><div class="value" id="statPeriod" style="font-size:13px">—</div></div>
+  </div>
+
+  <div class="preview-wrap">
+    <div class="preview-header">
+      <h3>Превью</h3>
+    </div>
+    <div id="preview"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const dropzone = $('dropzone');
+const fileInput = $('fileInput');
+const fileListEl = $('fileList');
+const btnClean = $('btnClean');
+const btnDownload = $('btnDownload');
+const btnCopy = $('btnCopy');
+const preview = $('preview');
+const progressBar = $('progressBar');
+const progressFill = $('progressFill');
+const statsBlock = $('statsBlock');
+
+let loadedFiles = [];
+let cleanedText = '';
+
+// Token limit slider
+const tokenSlider = $('tokenSlider');
+const tokenSliderValue = $('tokenSliderValue');
+tokenSlider.addEventListener('input', () => {
+  const v = +tokenSlider.value;
+  tokenSliderValue.textContent = v >= 1000000 ? '1M' : Math.round(v / 1000) + 'K';
+});
+
+// --- File handling ---
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('dragover'); handleFiles(e.dataTransfer.files); });
+fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
+
+function handleFiles(files) {
+  for (const f of files) {
+    if (loadedFiles.some(lf => lf.name === f.name)) continue;
+    const reader = new FileReader();
+    reader.onload = () => {
+      loadedFiles.push({ name: f.name, size: f.size, content: reader.result });
+      loadedFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+      renderFileList();
+      btnClean.disabled = false;
+    };
+    reader.readAsText(f);
+  }
+}
+
+function renderFileList() {
+  fileListEl.innerHTML = loadedFiles.map((f, i) => `
+    <div class="file-item">
+      <span><span class="name">${esc(f.name)}</span><span class="size">${fmtSize(f.size)}</span></span>
+      <span class="remove" data-idx="${i}">&times;</span>
+    </div>`).join('');
+  fileListEl.querySelectorAll('.remove').forEach(el => {
+    el.addEventListener('click', () => {
+      loadedFiles.splice(+el.dataset.idx, 1);
+      renderFileList();
+      if (!loadedFiles.length) { btnClean.disabled = true; btnDownload.disabled = true; btnCopy.disabled = true; }
+    });
+  });
+}
+
+function fmtSize(b) { return b < 1024 ? b + ' B' : b < 1048576 ? (b/1024).toFixed(1) + ' KB' : (b/1048576).toFixed(1) + ' MB'; }
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// --- Main cleaning pipeline ---
+btnClean.addEventListener('click', runClean);
+
+function runClean() {
+  const opts = {
+    removeSignature: $('optSignature').checked,
+    keepReactions: $('optReactions').checked,
+    removeMedia: $('optRemoveMedia').checked,
+    keepLinks: $('optKeepLinks').checked,
+    removeHashtags: $('optRemoveHashtags').checked,
+    groupThreads: $('optGroupThreads').checked,
+  };
+
+  progressBar.style.display = 'block';
+  progressFill.style.width = '10%';
+
+  const totalOriginalSize = loadedFiles.reduce((s, f) => s + f.size, 0);
+
+  // 1. Parse all files into structured posts
+  let allPosts = [];
+  let channelName = '';
+  for (let i = 0; i < loadedFiles.length; i++) {
+    const { posts, channel } = parseFile(loadedFiles[i].content, opts);
+    allPosts.push(...posts);
+    if (channel && !channelName) channelName = channel;
+    progressFill.style.width = (10 + 50 * (i + 1) / loadedFiles.length) + '%';
+  }
+
+  // 2. Detect and remove channel signature pattern
+  let signaturePattern = '';
+  if (opts.removeSignature) {
+    signaturePattern = detectSignature(allPosts);
+  }
+
+  // 3. Group threads if enabled
+  if (opts.groupThreads) {
+    allPosts = groupThreads(allPosts);
+  }
+
+  // 4. Token limit
+  const useTokenLimit = $('optTokenLimit').checked;
+  const maxTokens = useTokenLimit ? +tokenSlider.value : Infinity;
+  const encoder = new TextEncoder();
+
+  // 5. Render posts to blocks (each block = one post or date header)
+  const totalPostCount = allPosts.filter(p => p.type === 'post').length;
+  const fullDateRange = getDateRange(allPosts);
+
+  // Pre-render all post blocks with their byte sizes
+  const blocks = [];
+  let currentDate = '';
+  for (const post of allPosts) {
+    if (post.type === 'date') {
+      if (post.date !== currentDate) {
+        currentDate = post.date;
+        blocks.push({ type: 'date', text: '## ' + post.date + '\n\n', date: post.date });
+      }
+      continue;
+    }
+    const lines = renderPost(post, signaturePattern, opts);
+    if (lines.length) {
+      blocks.push({ type: 'post', text: lines.join('\n') + '\n\n', date: currentDate });
+    }
+  }
+
+  // Build header (placeholder — will fill in actual counts after trimming)
+  const headerTemplate = (count, range) =>
+    '# Данные Telegram-канала: ' + (channelName || 'Неизвестный канал') + '\n' +
+    '# Период: ' + range + '\n' +
+    '# Постов: ' + count + (count < totalPostCount ? ' из ' + totalPostCount + ' (обрезано до лимита токенов)' : '') + '\n' +
+    '# Источник: экспорт Telegram\n\n---\n\n';
+
+  // Calculate bytes for each block
+  const blockBytes = blocks.map(b => encoder.encode(b.text).length);
+
+  // Estimate header max size (generous)
+  const headerEstimate = encoder.encode(headerTemplate(totalPostCount, fullDateRange)).length;
+
+  // Greedily include blocks from oldest to newest until token budget
+  let usedBytes = headerEstimate;
+  let includedCount = 0;
+  let lastIncludedIdx = -1;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const newTotal = usedBytes + blockBytes[i];
+    const newTokens = Math.ceil(newTotal / 4);
+    if (newTokens > maxTokens) break;
+    usedBytes += blockBytes[i];
+    lastIncludedIdx = i;
+    if (blocks[i].type === 'post') includedCount++;
+  }
+
+  // Remove trailing date headers with no posts after them
+  while (lastIncludedIdx >= 0 && blocks[lastIncludedIdx].type === 'date') {
+    usedBytes -= blockBytes[lastIncludedIdx];
+    lastIncludedIdx--;
+  }
+
+  // Determine actual date range of included content
+  let firstDate = '', lastDate = '';
+  for (let i = 0; i <= lastIncludedIdx; i++) {
+    if (blocks[i].date) {
+      if (!firstDate) firstDate = blocks[i].date;
+      lastDate = blocks[i].date;
+    }
+  }
+  const actualRange = firstDate && lastDate ? firstDate + ' — ' + lastDate : fullDateRange;
+
+  // Build final output
+  let output = headerTemplate(includedCount, actualRange);
+  for (let i = 0; i <= lastIncludedIdx; i++) {
+    output += blocks[i].text;
+  }
+
+  progressFill.style.width = '90%';
+
+  cleanedText = output.replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  const chars = cleanedText.length;
+  const bytes = encoder.encode(cleanedText).length;
+  const tokens = Math.ceil(bytes / 4);
+
+  $('statMessages').textContent = includedCount.toLocaleString() + (includedCount < totalPostCount ? ' / ' + totalPostCount.toLocaleString() : '');
+  $('statChars').textContent = chars.toLocaleString();
+  $('statTokens').textContent = tokens.toLocaleString();
+  $('statCompression').textContent = totalOriginalSize ? Math.round((1 - chars / totalOriginalSize) * 100) + '%' : '—';
+  $('statPeriod').textContent = actualRange;
+  statsBlock.style.display = 'grid';
+
+  preview.textContent = cleanedText.length > 200000 ? cleanedText.slice(0, 200000) + '\n\n... (обрезано для превью)' : cleanedText;
+  progressFill.style.width = '100%';
+  setTimeout(() => { progressBar.style.display = 'none'; }, 400);
+
+  btnDownload.disabled = false;
+  btnCopy.disabled = false;
+}
+
+// --- Parse HTML into structured posts ---
+function parseFile(html, opts) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const channel = doc.querySelector('.page_header .text.bold')?.textContent.trim() || '';
+  const messages = doc.querySelectorAll('.message');
+  const posts = [];
+  let lastAuthor = '';
+
+  for (const msg of messages) {
+    // Date separator
+    if (msg.classList.contains('service')) {
+      const d = msg.querySelector('.body.details');
+      if (d) posts.push({ type: 'date', date: d.textContent.trim() });
+      continue;
+    }
+
+    if (!msg.classList.contains('default')) continue;
+
+    const post = { type: 'post', parts: [] };
+
+    // ID
+    post.id = msg.id || '';
+
+    // Joined (continuation of thread)
+    post.isJoined = msg.classList.contains('joined');
+
+    // Time + full date
+    const dateEl = msg.querySelector('.pull_right.date.details');
+    if (dateEl) {
+      const title = dateEl.getAttribute('title') || '';
+      const tm = title.match(/(\d{2}\.\d{2}\.\d{4})\s+(\d{2}:\d{2})/);
+      post.date = tm ? tm[1] : '';
+      post.time = tm ? tm[2] : dateEl.textContent.trim();
+    }
+
+    // Author
+    const fromEl = msg.querySelector(':scope > .body > .from_name');
+    if (fromEl && !fromEl.closest('.forwarded')) {
+      post.author = fromEl.textContent.trim();
+      lastAuthor = post.author;
+    } else {
+      post.author = lastAuthor;
+    }
+
+    // Reply
+    const replyEl = msg.querySelector('.reply_to');
+    if (replyEl) {
+      const a = replyEl.querySelector('a');
+      const refId = a?.getAttribute('href')?.match(/message(\d+)/)?.[1];
+      post.replyTo = refId || true;
+    }
+
+    // Forwarded
+    const fwdBody = msg.querySelector('.forwarded.body');
+    if (fwdBody) {
+      const fwdFrom = fwdBody.querySelector('.from_name');
+      let fwdAuthor = '', fwdDate = '';
+      if (fwdFrom) {
+        const ds = fwdFrom.querySelector('.date.details');
+        if (ds) {
+          const dm = (ds.getAttribute('title') || ds.textContent).match(/(\d{2}\.\d{2}\.\d{4})/);
+          fwdDate = dm ? dm[1] : '';
+          ds.remove(); // remove from clone won't work; modify in parsed doc is fine
+        }
+        fwdAuthor = fwdFrom.textContent.trim();
+      }
+      post.forwarded = { author: fwdAuthor, date: fwdDate };
+      const fwdText = fwdBody.querySelector('.text');
+      if (fwdText) post.forwardedText = extractText(fwdText, opts);
+    }
+
+    // Poll
+    const pollEl = msg.querySelector('.media_poll');
+    if (pollEl) {
+      const q = pollEl.querySelector('.question')?.textContent.trim();
+      const answers = [];
+      pollEl.querySelectorAll('.answer').forEach(a => {
+        answers.push(a.textContent.trim().replace(/^-\s*/, ''));
+      });
+      const total = pollEl.querySelector('.total')?.textContent.trim();
+      post.poll = { question: q, answers, total };
+    }
+
+    // Media
+    const mediaWrap = msg.querySelector('.media_wrap');
+    if (mediaWrap && !pollEl) {
+      const titleEl = mediaWrap.querySelector('.title.bold');
+      if (titleEl) {
+        const t = titleEl.textContent.trim().toLowerCase();
+        const map = { photo: 'Фото', 'video file': 'Видео', video: 'Видео', animation: 'GIF', 'voice message': 'Голосовое', 'audio file': 'Аудио', document: 'Документ', file: 'Документ', sticker: 'Стикер' };
+        post.media = map[t] || titleEl.textContent.trim();
+      }
+    }
+
+    // Text
+    const bodyEl = msg.querySelector(':scope > .body') || msg.querySelector('.body');
+    if (bodyEl) {
+      const textEls = bodyEl.querySelectorAll(':scope > .text');
+      for (const te of textEls) {
+        if (!te.closest('.forwarded')) {
+          post.text = extractText(te, opts);
+          break;
+        }
+      }
+    }
+
+    // Reactions
+    const reactionsEl = msg.querySelector('.reactions');
+    if (reactionsEl) {
+      const rx = [];
+      reactionsEl.querySelectorAll('.reaction').forEach(r => {
+        const emoji = r.querySelector('.emoji')?.textContent.trim();
+        const count = parseInt(r.querySelector('.count')?.textContent.trim()) || 0;
+        if (emoji && count) rx.push({ emoji, count });
+      });
+      if (rx.length) {
+        post.reactions = rx;
+        post.totalReactions = rx.reduce((s, r) => s + r.count, 0);
+      }
+    }
+
+    posts.push(post);
+  }
+
+  return { posts, channel };
+}
+
+// --- Detect repeating channel signature ---
+function detectSignature(posts) {
+  // Find the most common ending pattern across posts
+  const endings = {};
+  for (const p of posts) {
+    if (!p.text || p.type !== 'post') continue;
+    // Check last line
+    const lines = p.text.split('\n').filter(l => l.trim());
+    if (lines.length < 1) continue;
+    const last = lines[lines.length - 1].trim();
+    // Look for @mention pattern at the end
+    if (last.match(/^@\S+/)) {
+      endings[last] = (endings[last] || 0) + 1;
+    }
+    // Also check for URL pattern like "text (https://t.me/...)"
+    const urlMatch = last.match(/^@?\S+\s*\(https?:\/\/t\.me\/\S+\)$/);
+    if (urlMatch) {
+      endings[last] = (endings[last] || 0) + 1;
+    }
+  }
+
+  // Find most common signature (must appear in >20% of posts)
+  let bestSig = '', bestCount = 0;
+  const postCount = posts.filter(p => p.type === 'post').length;
+  for (const [sig, count] of Object.entries(endings)) {
+    if (count > bestCount && count > postCount * 0.2) {
+      bestSig = sig;
+      bestCount = count;
+    }
+  }
+  return bestSig;
+}
+
+// --- Group joined messages and replies into threads ---
+function groupThreads(posts) {
+  const result = [];
+  let currentThread = null;
+
+  for (const p of posts) {
+    if (p.type === 'date') {
+      if (currentThread) { result.push(currentThread); currentThread = null; }
+      result.push(p);
+      continue;
+    }
+
+    if (p.isJoined && currentThread && currentThread.type === 'post') {
+      // Append to current thread
+      if (!currentThread.thread) currentThread.thread = [];
+      currentThread.thread.push(p);
+    } else {
+      if (currentThread) result.push(currentThread);
+      currentThread = p;
+    }
+  }
+  if (currentThread) result.push(currentThread);
+
+  return result;
+}
+
+// --- Render a post to clean text ---
+function renderPost(post, signaturePattern, opts) {
+  const lines = [];
+  const hasContent = post.text || post.forwardedText || post.poll || (!opts.removeMedia && post.media);
+
+  if (!hasContent && !post.thread?.some(t => t.text || t.forwardedText)) return [];
+
+  // Header line
+  let header = '[' + post.time + ']';
+  if (post.author) header += ' ' + post.author;
+  if (post.replyTo) header += ' (ответ)';
+  header += ':';
+  lines.push(header);
+
+  // Forwarded content
+  if (post.forwarded) {
+    let fwdLabel = 'Переслано от ' + post.forwarded.author;
+    if (post.forwarded.date) fwdLabel += ', ' + post.forwarded.date;
+    lines.push('[' + fwdLabel + ']');
+    if (post.forwardedText) {
+      lines.push(cleanText(post.forwardedText, signaturePattern));
+    }
+  }
+
+  // Media tag
+  if (post.media && !opts.removeMedia) {
+    lines.push('[' + post.media + ']');
+  }
+
+  // Poll
+  if (post.poll) {
+    lines.push('[Опрос] ' + post.poll.question);
+    post.poll.answers.forEach(a => lines.push('  ' + a));
+    if (post.poll.total) lines.push('  Итого: ' + post.poll.total);
+  }
+
+  // Main text
+  if (post.text) {
+    lines.push(cleanText(post.text, signaturePattern));
+  }
+
+  // Thread (joined messages)
+  if (post.thread) {
+    for (const tp of post.thread) {
+      const threadLines = [];
+      if (tp.replyTo) threadLines.push('  (ответ)');
+      if (tp.forwarded) {
+        let fl = 'Переслано от ' + tp.forwarded.author;
+        if (tp.forwarded.date) fl += ', ' + tp.forwarded.date;
+        threadLines.push('  [' + fl + ']');
+        if (tp.forwardedText) threadLines.push('  ' + cleanText(tp.forwardedText, signaturePattern));
+      }
+      if (tp.media && !opts.removeMedia) threadLines.push('  [' + tp.media + ']');
+      if (tp.poll) {
+        threadLines.push('  [Опрос] ' + tp.poll.question);
+        tp.poll.answers.forEach(a => threadLines.push('    ' + a));
+        if (tp.poll.total) threadLines.push('    Итого: ' + tp.poll.total);
+      }
+      if (tp.text) threadLines.push('  ' + cleanText(tp.text, signaturePattern));
+
+      // Only add thread entry if it has content
+      if (threadLines.some(l => l.trim())) {
+        const threadTime = tp.time ? '[' + tp.time + '] ' : '';
+        lines.push('  ' + threadTime + '---');
+        lines.push(...threadLines);
+      }
+
+      // Thread-level reactions
+      if (opts.keepReactions && tp.reactions) {
+        lines.push('  ' + formatReactions(tp.reactions, tp.totalReactions));
+      }
+    }
+  }
+
+  // Reactions
+  if (opts.keepReactions && post.reactions) {
+    lines.push(formatReactions(post.reactions, post.totalReactions));
+  }
+
+  return lines;
+}
+
+function cleanText(text, signaturePattern) {
+  if (!text) return '';
+  let result = text;
+
+  // Remove channel signature from end
+  if (signaturePattern) {
+    const lines = result.split('\n');
+    // Remove trailing empty lines + signature
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    if (lines.length && lines[lines.length - 1].trim() === signaturePattern) {
+      lines.pop();
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    }
+    result = lines.join('\n');
+  }
+
+  return result.trim();
+}
+
+function formatReactions(reactions, total) {
+  const parts = reactions.map(r => r.emoji + r.count);
+  return '[' + parts.join(' ') + ' | ' + total + ']';
+}
+
+function getDateRange(posts) {
+  const dates = posts.filter(p => p.type === 'date').map(p => p.date);
+  if (!dates.length) return '—';
+  return dates[0] + ' — ' + dates[dates.length - 1];
+}
+
+// --- Extract text from HTML element ---
+function extractText(el, opts) {
+  let result = '';
+  for (const node of el.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      result += node.textContent;
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'br') {
+        result += '\n';
+      } else if (tag === 'a') {
+        const href = node.getAttribute('href') || '';
+        const text = node.textContent.trim();
+        const isHashtag = text.startsWith('#') || (node.getAttribute('onclick') || '').includes('ShowHashtag');
+        if (isHashtag) {
+          if (!opts.removeHashtags) result += text;
+        } else if (href && !href.startsWith('stickers/')) {
+          if (opts.keepLinks) {
+            if (text && text !== href && !href.startsWith('javascript')) {
+              result += text + ' (' + href + ')';
+            } else if (href && !href.startsWith('javascript')) {
+              result += href;
+            } else {
+              result += text;
+            }
+          } else {
+            result += text;
+          }
+        } else {
+          result += text;
+        }
+      } else if (tag === 'blockquote') {
+        const inner = extractText(node, opts).trim();
+        if (inner) {
+          const quoted = inner.split('\n').map(l => '> ' + l).join('\n');
+          result += '\n' + quoted + '\n';
+        }
+      } else if (tag === 'code' || tag === 'pre') {
+        result += '`' + node.textContent + '`';
+      } else {
+        result += extractText(node, opts);
+      }
+    }
+  }
+  return result.trim();
+}
+
+// --- Download ---
+btnDownload.addEventListener('click', () => {
+  if (!cleanedText) return;
+  const blob = new Blob([cleanedText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const baseName = loadedFiles.length ? loadedFiles[0].name.replace(/\.html?$/i, '') : 'telegram';
+  a.download = baseName + '_cleaned.txt';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// --- Copy ---
+btnCopy.addEventListener('click', () => {
+  if (!cleanedText) return;
+  navigator.clipboard.writeText(cleanedText).then(() => {
+    const orig = btnCopy.textContent;
+    btnCopy.textContent = 'Скопировано!';
+    setTimeout(() => btnCopy.textContent = orig, 1500);
+  });
+});
+</script>
+</body>
+</html>
