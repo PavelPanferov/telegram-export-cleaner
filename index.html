@@ -274,29 +274,35 @@ function runClean() {
   // Estimate header max size (generous)
   const headerEstimate = encoder.encode(headerTemplate(totalPostCount, fullDateRange)).length;
 
-  // Greedily include blocks from oldest to newest until token budget
+  // Greedily include blocks from NEWEST to oldest until token budget
   let usedBytes = headerEstimate;
   let includedCount = 0;
-  let lastIncludedIdx = -1;
+  let firstIncludedIdx = blocks.length;
 
-  for (let i = 0; i < blocks.length; i++) {
+  for (let i = blocks.length - 1; i >= 0; i--) {
     const newTotal = usedBytes + blockBytes[i];
     const newTokens = Math.ceil(newTotal / 4);
     if (newTokens > maxTokens) break;
     usedBytes += blockBytes[i];
-    lastIncludedIdx = i;
+    firstIncludedIdx = i;
     if (blocks[i].type === 'post') includedCount++;
   }
 
-  // Remove trailing date headers with no posts after them
-  while (lastIncludedIdx >= 0 && blocks[lastIncludedIdx].type === 'date') {
-    usedBytes -= blockBytes[lastIncludedIdx];
-    lastIncludedIdx--;
+  // Remove leading date headers with no posts before next date
+  while (firstIncludedIdx < blocks.length && blocks[firstIncludedIdx].type === 'date') {
+    // Check if there's a post after this date header (before next date)
+    let hasPost = false;
+    for (let j = firstIncludedIdx + 1; j < blocks.length && blocks[j].type !== 'date'; j++) {
+      if (blocks[j].type === 'post') { hasPost = true; break; }
+    }
+    if (hasPost) break;
+    usedBytes -= blockBytes[firstIncludedIdx];
+    firstIncludedIdx++;
   }
 
   // Determine actual date range of included content
   let firstDate = '', lastDate = '';
-  for (let i = 0; i <= lastIncludedIdx; i++) {
+  for (let i = firstIncludedIdx; i < blocks.length; i++) {
     if (blocks[i].date) {
       if (!firstDate) firstDate = blocks[i].date;
       lastDate = blocks[i].date;
@@ -304,9 +310,9 @@ function runClean() {
   }
   const actualRange = firstDate && lastDate ? firstDate + ' — ' + lastDate : fullDateRange;
 
-  // Build final output
+  // Build final output — chronological order (oldest included to newest)
   let output = headerTemplate(includedCount, actualRange);
-  for (let i = 0; i <= lastIncludedIdx; i++) {
+  for (let i = firstIncludedIdx; i < blocks.length; i++) {
     output += blocks[i].text;
   }
 
